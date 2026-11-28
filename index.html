@@ -289,23 +289,46 @@ const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='Mac
 if(!SR){$('nosr').classList.remove('hide');if($('mode').value==='voice')$('mode').value='dict';}
 const syncMode=()=>$('dictTip').classList.toggle('hide',$('mode').value!=='dict');
 $('mode').addEventListener('change',syncMode);syncMode();
-let rec=null,listening=false;
+let rec=null,listening=false,starting=false,session=false,watch=null;
+/* 음성 인식은 연습 동안 한 번만 켜 두고 계속 듣는다.
+   문제마다 껐다 켜면 브라우저가 재시작을 무시해 첫 문제 뒤로 인식이 멈추는 일이 생김.
+   문제 구분은 "이 문제가 시작된 뒤에 들어온 결과만 본다"로 처리. */
+let seen=0,base=0; // 현재 인식 세션에서 받은 결과 수, 이번 문제가 시작될 때의 결과 수
+function micStart(){
+  if(!rec||!session||listening||starting)return;
+  starting=true;
+  try{rec.start();}catch(e){starting=false;}
+}
+function sessionOn(){
+  session=true;micStart();
+  clearInterval(watch);watch=setInterval(micStart,1000); // 꺼져 있으면 1초마다 다시 켜기
+}
+function sessionOff(){session=false;clearInterval(watch);try{rec&&rec.abort();}catch(e){}}
 if(SR){
-  rec=new SR();rec.lang='en-US';rec.continuous=!IOS; // 아이폰은 continuous 모드가 불안정rec.interimResults=true;rec.maxAlternatives=5;
-  rec.onstart=()=>{listening=true;$('mic').classList.add('on');};
-  rec.onend=()=>{listening=false;$('mic').classList.remove('on');if(state.active&&state.mode==='voice')setTimeout(()=>{try{rec.start()}catch(e){}},50);};
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){state.active=false;$('heard').textContent='마이크를 쓸 수 없습니다. ‘그만하기’를 누르고 답하는 방식을 ‘키보드 받아쓰기’로 바꿔 주세요.';}};
+  rec=new SR();rec.lang='en-US';
+  rec.continuous=!IOS; // 아이폰은 continuous 모드가 불안정해서 한 마디씩 듣고 자동 재시작
+  rec.interimResults=true;rec.maxAlternatives=5;
+  rec.onstart=()=>{listening=true;starting=false;seen=0;base=0;$('mic').classList.add('on');};
+  rec.onend=()=>{listening=false;starting=false;$('mic').classList.remove('on');if(session)setTimeout(micStart,80);};
+  rec.onerror=e=>{starting=false;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){sessionOff();state.active=false;$('heard').textContent='마이크를 쓸 수 없습니다. ‘그만하기’를 누르고 답하는 방식을 ‘키보드 받아쓰기’로 바꿔 주세요.';}};
   rec.onresult=e=>{
+    seen=e.results.length;
     if(!state.active)return;
     let shown='';
-    for(let i=e.resultIndex;i<e.results.length;i++){
+    for(let i=Math.max(e.resultIndex,base);i<e.results.length;i++){
       const r=e.results[i];
       shown=r[0].transcript;
-      for(let k=0;k<r.length;k++){if(matches(r[k].transcript,state.q)){state.heard=r[k].transcript;return finish(true);}}
-      if(r.isFinal)state.heard=r[0].transcript;
       state.heardAll=Array.from(r).map(a=>a.transcript).join(' / ');
+      if(r.isFinal)state.heard=r[0].transcript;
+      for(let k=0;k<r.length;k++){
+        const tx=r[k].transcript;
+        // 문장 전체 또는 끝부분(마지막 1~10단어)이 정답이면 인정
+        const ws=tx.replace(/[.!?;:]+/g,' ').split(/\s+/).filter(Boolean);
+        for(let j=ws.length;j>=1;j--){const tail=ws.slice(-j).join(' ');if(matches(tail,state.q)){state.heard=tail;return finish(true);}}
+      }
     }
-    $('heard').textContent=state.heardAll||shown||'—';
+    if(shown)$('heard').textContent=state.heardAll||shown;
   };
 }
 
@@ -324,7 +347,9 @@ function begin(list){
   $('submit').classList.toggle('hide',state.mode==='dict');
   $('typed').placeholder=state.mode==='dict'?'여기를 누르고 키보드 🎤로 말하기':'영어 단어로 입력 (예: nineteen eighty-seven)';
   try{speechSynthesis.speak(new SpeechSynthesisUtterance(''));}catch(e){} // 아이폰: 첫 음성은 버튼 클릭 안에서 켜야 함
-  show('play');next();
+  show('play');
+  if(state.mode==='voice'&&rec)sessionOn();
+  next();
 }
 $('start').onclick=()=>{
   let a=Math.round(+$('min').value),b=Math.round(+$('max').value),c=Math.max(1,Math.min(200,Math.round(+$('count').value)||10));
@@ -351,7 +376,7 @@ function next(){
   const el=$('num');el.className='num';el.style.opacity=1;el.innerHTML=disp(state.q);
   $('heard').textContent='—';$('answer').innerHTML='';
   $('skip').disabled=false;
-  if(state.mode==='voice'&&rec){if(listening){try{rec.abort()}catch(e){}}else{try{rec.start()}catch(e){}}}
+  if(state.mode==='voice'&&rec){base=seen;micStart();} // 이전 문제 때 들은 결과는 무시
   else{$('typed').value='';$('typed').focus();}
   const ms=Math.max(1,+$('sec').value||5)*1000;
   state.t0=performance.now();
@@ -366,7 +391,6 @@ function next(){
 function finish(ok){
   if(!state.active)return;
   state.active=false;clearTimeout(state.timer);cancelAnimationFrame(state.raf);
-  if(rec&&listening){try{rec.abort()}catch(e){}}
   let words=wordsOf(state.q);
   state.log.push({n:state.q.n,ord:state.q.ord,year:state.q.year,ok,heard:state.heardAll||state.heard});
   const el=$('num');el.style.opacity=1;el.classList.add(ok?'ok':'bad');
@@ -398,10 +422,10 @@ function checkDict(){if(!state.active)return;const v=$('typed').value.trim();if(
   state.heard=ws.slice(-6).join(' ');}
 $('typed').addEventListener('input',()=>{if(state.mode==='dict')checkDict();});
 $('skip').onclick=()=>finish(false);
-$('stop').onclick=()=>{state.active=false;clearTimeout(state.timer);if(rec){try{rec.abort()}catch(e){}}state.list=state.list.slice(0,state.log.length);end();};
+$('stop').onclick=()=>{state.active=false;clearTimeout(state.timer);sessionOff();state.list=state.list.slice(0,state.log.length);end();};
 
 function end(){
-  state.active=false;clearTimeout(state.timer);
+  state.active=false;clearTimeout(state.timer);sessionOff();
   const ok=state.log.filter(l=>l.ok).length,n=state.log.length;
   $('final').textContent=`${ok} / ${n}`;
   $('finalSub').textContent=n?`정답률 ${Math.round(ok/n*100)}% · 틀린 숫자는 정답 읽기를 눌러 들어 보세요.`:'';
