@@ -142,7 +142,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-
     <div class="num" id="num">0</div>
     <div class="bar"><i id="bar"></i></div>
     <div class="heard" id="heardBox"><span class="mic" id="mic"></span><b>들은 말</b><span id="heard">—</span><div class="micst">마이크: <span id="micst">대기</span></div></div>
-    <button class="btn hide" id="tapmic" style="margin-top:12px;width:100%">🎤 눌러서 말하기</button>
+    <button class="btn hide" id="tapmic" style="margin-top:12px;width:100%">⌨️ 인식이 안 되면: 키보드 받아쓰기로 바꾸기</button>
     <div class="typed hide" id="typedBox"><input id="typed" placeholder="영어 단어로 입력 (예: nineteen eighty-seven)" autocomplete="off"><button class="btn" id="submit">확인</button></div>
     <div class="answer" id="answer"></div>
     <div class="row" style="justify-content:center"><button class="btn ghost" id="skip">넘기기</button><button class="btn ghost" id="stop">그만하기</button></div>
@@ -291,49 +291,59 @@ const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='Mac
 if(!SR){$('nosr').classList.remove('hide');if($('mode').value==='voice')$('mode').value='dict';}
 const syncMode=()=>$('dictTip').classList.toggle('hide',$('mode').value!=='dict');
 $('mode').addEventListener('change',syncMode);syncMode();
-/* 음성 인식: 문제마다 인식기를 새로 만들어 켠다 (같은 인식기를 다시 켜면 Safari·Chrome이 무시하는 경우가 있음).
-   자동으로 안 켜지면 카드를 눌러서 켤 수 있다 (사용자 터치 안에서 켜면 대부분 허용됨). */
-let rec=null,listening=false,session=false,gen=0,fails=0,watch=null;
+/* 음성 인식.
+   아이폰 Safari: 인식기를 껐다 켜기를 반복하면 마이크는 켜져 있어도 결과가 안 오는 경우가 많다.
+   그래서 '연습 시작'을 누를 때 인식기 하나만 켜고, 문제가 바뀌어도 끄지 않는다. 저절로 꺼질 때만 다시 켠다.
+   (다른 브라우저는 문제마다 새로 켠다.) */
+let rec=null,listening=false,session=false,gen=0,fails=0,watch=null,restarts=0;
 function micStatus(t){$('micst').textContent=t;}
-function micKill(){if(!rec)return;const r=rec;rec=null;r.onresult=r.onend=r.onerror=r.onstart=null;try{r.abort();}catch(e){}listening=false;$('mic').classList.remove('on');}
+function micKill(){if(!rec)return;const r=rec;rec=null;r.onresult=r.onend=r.onerror=r.onstart=r.onaudiostart=r.onsoundstart=r.onspeechstart=null;try{r.abort();}catch(e){}listening=false;$('mic').classList.remove('on');}
+function showFallback(){if(state.active&&state.mode==='voice')$('tapmic').classList.remove('hide');}
 function micStart(){
   if(!SR||!session)return;
   micKill();
   const my=++gen;const r=new SR();rec=r;
-  r.lang='en-US';r.continuous=!IOS;r.interimResults=true;r.maxAlternatives=5;
-  r.onstart=()=>{if(my!==gen)return;listening=true;fails=0;$('mic').classList.add('on');micStatus('듣는 중');$('tapmic').classList.add('hide');
-    clearTimeout(state.quiet);state.gotAny=false;
-    state.quiet=setTimeout(()=>{if(my===gen&&state.active&&!state.gotAny){$('tapmic').textContent='🎤 인식이 안 되면 눌러 주세요';$('tapmic').classList.remove('hide');}},2500);};
-  r.onend=()=>{if(my!==gen)return;listening=false;$('mic').classList.remove('on');
-    if(session&&state.active)setTimeout(()=>{if(my===gen&&session&&state.active)micStart();},120); else micStatus('대기');};
+  state.baseIdx=0;state.baseText='';state.lastIdx=-1;state.lastText=''; // 새 인식기는 결과 번호가 0부터 다시 시작
+  r.lang='en-US';r.continuous=true;r.interimResults=true;r.maxAlternatives=IOS?1:5;
+  r.onstart=()=>{if(my!==gen)return;listening=true;fails=0;$('mic').classList.add('on');micStatus('켜짐 · 말소리 기다리는 중');};
+  r.onaudiostart=()=>{if(my===gen)micStatus('켜짐 · 마이크 소리 받는 중');};
+  r.onsoundstart=()=>{if(my===gen)micStatus('소리 감지됨');};
+  r.onspeechstart=()=>{if(my===gen){micStatus('말소리 감지됨 · 알아듣는 중');}};
+  r.onend=()=>{if(my!==gen)return;listening=false;$('mic').classList.remove('on');micStatus('꺼짐 · 다시 켜는 중');
+    if(session&&++restarts<40)setTimeout(()=>{if(my===gen&&session)micStart();},IOS?400:120); else micStatus('꺼짐 — 숫자 카드를 누르면 다시 켜집니다');};
   r.onerror=e=>{if(my!==gen)return;micStatus('오류: '+e.error);
     if(e.error==='not-allowed'||e.error==='service-not-allowed'){fails++;
       if(fails>=2||!/github\.io$/.test(location.hostname)){
-        // Claude 앱 미리보기 등 마이크가 막힌 화면: 다시 눌러도 소용없으니 해결 방법 안내
-        session=false;clearInterval(watch);$('tapmic').classList.add('hide');
-        $('heard').innerHTML='이 화면에서는 마이크가 막혀 있습니다. <b>Safari</b>에서 <b>albireo-s.github.io/Number-drill</b> 을 여세요. 또는 ‘그만하기’ 후 답하는 방식을 <b>키보드 받아쓰기</b>로 바꾸세요.';
-      }else $('tapmic').classList.remove('hide');}};
+        session=false;clearInterval(watch);
+        $('heard').innerHTML='이 화면에서는 음성 인식이 막혀 있습니다. 아래 <b>키보드 받아쓰기로 바꾸기</b>를 누르세요. (아이폰은 설정 → Siri에서 Siri가 켜져 있어야 음성 인식이 됩니다.)';
+        showFallback();
+      }}};
   r.onresult=e=>{
-    if(my!==gen||!state.active)return;
-    state.gotAny=true;$('tapmic').classList.add('hide');
+    if(my!==gen)return;
+    restarts=0;
+    const L=e.results.length-1;state.lastIdx=L;state.lastText=e.results[L][0].transcript;
+    if(!state.active)return;
+    state.gotAny=true;
     let shown='';
     for(let i=e.resultIndex;i<e.results.length;i++){
       const res=e.results[i];
-      shown=res[0].transcript;
-      state.heardAll=Array.from(res).map(x=>x.transcript).join(' / ');
-      if(res.isFinal)state.heard=res[0].transcript;
+      // 문제가 바뀌기 전에 들은 말은 잘라 낸다 (인식기를 계속 켜 두므로)
+      const cut=t=>(i===state.baseIdx&&t.startsWith(state.baseText))?t.slice(state.baseText.length):(i<state.baseIdx?'':t);
+      shown=cut(res[0].transcript).trim();
+      if(!shown)continue;
+      state.heardAll=Array.from(res).map(x=>cut(x.transcript).trim()).filter(Boolean).join(' / ');
+      if(res.isFinal)state.heard=shown;
       for(let k=0;k<res.length;k++){
-        const ws=res[k].transcript.replace(/[.!?;:]+/g,' ').split(/\s+/).filter(Boolean);
+        const ws=cut(res[k].transcript).replace(/[.!?;:]+/g,' ').split(/\s+/).filter(Boolean);
         for(let j=ws.length;j>=1;j--){const tail=ws.slice(-j).join(' ');if(matches(tail,state.q)){state.heard=tail;return finish(true);}}
       }
     }
     if(shown)$('heard').textContent=state.heardAll||shown;
   };
-  try{r.start();micStatus('켜는 중…');}catch(e){micStatus('켜기 실패 — 카드를 누르세요');$('tapmic').classList.remove('hide');}
+  try{r.start();micStatus('켜는 중…');}catch(e){micStatus('켜기 실패 — 숫자 카드를 누르세요');}
 }
-function sessionOn(){session=true;clearInterval(watch);
-  // 1.5초 넘게 듣지 않고 있으면 다시 켜기
-  watch=setInterval(()=>{if(session&&state.active&&!listening)micStart();},1500);}
+function sessionOn(){session=true;restarts=0;clearInterval(watch);if(IOS)micStart(); // 아이폰: '연습 시작' 터치 안에서 켬
+  if(!IOS)watch=setInterval(()=>{if(session&&state.active&&!listening)micStart();},1500);}
 function sessionOff(){session=false;clearInterval(watch);micKill();micStatus('대기');}
 
 /* ---------- 진행 ---------- */
@@ -380,7 +390,14 @@ function next(){
   const el=$('num');el.className='num';el.style.opacity=1;el.innerHTML=disp(state.q);
   $('heard').textContent='—';$('answer').innerHTML='';
   $('skip').disabled=false;
-  if(state.mode==='voice'&&SR){micStart();} // 문제마다 새 인식기 (이전 문제 때 들은 말은 버려짐)
+  $('tapmic').classList.add('hide');clearTimeout(state.quiet);state.gotAny=false;
+  if(state.mode==='voice'&&SR){
+    state.baseIdx=Math.max(0,state.lastIdx);state.baseText=state.lastIdx>=0?state.lastText:'';
+    if(!IOS)micStart(); // 다른 브라우저: 문제마다 새 인식기
+    else if(!rec&&session)micStart();
+    // 5초 동안 아무 말도 못 알아들으면 받아쓰기로 바꾸는 버튼을 보여 줌 (한 번만)
+    state.quiet=setTimeout(()=>{if(state.active&&!state.gotAny)showFallback();},5000);
+  }
   else{$('typed').value='';$('typed').focus();}
   const ms=Math.max(1,+$('sec').value||5)*1000;
   state.t0=performance.now();
@@ -395,7 +412,8 @@ function next(){
 function finish(ok){
   if(!state.active)return;
   state.active=false;clearTimeout(state.timer);cancelAnimationFrame(state.raf);
-  if(state.mode==='voice')micKill();
+  if(state.mode==='voice'&&!IOS)micKill();
+  clearTimeout(state.quiet);
   let words=wordsOf(state.q);
   state.log.push({n:state.q.n,ord:state.q.ord,year:state.q.year,ok,heard:state.heardAll||state.heard});
   const el=$('num');el.style.opacity=1;el.classList.add(ok?'ok':'bad');
@@ -428,8 +446,13 @@ function checkDict(){if(!state.active)return;const v=$('typed').value.trim();if(
   state.heard=ws.slice(-6).join(' ');}
 $('typed').addEventListener('input',()=>{if(state.mode==='dict')checkDict();});
 $('skip').onclick=()=>finish(false);
-$('tapmic').onclick=()=>{if(state.active&&state.mode==='voice'){session=true;micStart();}};
-$('num').addEventListener('click',()=>{if(state.active&&state.mode==='voice'&&!listening){session=true;micStart();}});
+$('tapmic').onclick=()=>{ // 음성 인식이 안 될 때 진행 중에 바로 키보드 받아쓰기로 전환
+  sessionOff();state.mode='dict';$('mode').value='dict';save();syncMode();
+  $('tapmic').classList.add('hide');$('heardBox').classList.add('hide');$('typedBox').classList.remove('hide');$('submit').classList.add('hide');
+  $('typed').placeholder='여기를 누르고 키보드 🎤로 말하기';$('typed').value='';
+  $('answer').innerHTML='<span style="color:var(--mute);font-size:15px">키보드를 <b>English</b>로 바꾸고 🎤를 눌러 말하세요.</span>';
+  $('typed').focus();};
+$('num').addEventListener('click',()=>{if(state.active&&state.mode==='voice'&&!listening){session=true;restarts=0;micStart();}});
 $('stop').onclick=()=>{state.active=false;clearTimeout(state.timer);sessionOff();state.list=state.list.slice(0,state.log.length);end();};
 
 function end(){
