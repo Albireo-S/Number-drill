@@ -360,7 +360,7 @@ function begin(list){
   $('heardBox').classList.toggle('hide',state.mode!=='voice');
   $('submit').classList.toggle('hide',state.mode==='dict');
   $('typed').placeholder=state.mode==='dict'?'여기를 누르고 키보드 🎤로 말하기':'영어 단어로 입력 (예: nineteen eighty-seven)';
-  if(!(IOS&&state.mode==='voice')){try{speechSynthesis.speak(new SpeechSynthesisUtterance(''));}catch(e){}} // 아이폰 음성 모드에서는 소리를 아예 쓰지 않음
+  try{speechSynthesis.speak(new SpeechSynthesisUtterance(''));}catch(e){} // 아이폰: 소리는 버튼 터치 안에서 한 번 켜 둬야 나중에 재생됨
   show('play');
   if(state.mode==='voice'&&SR)sessionOn();
   next();
@@ -423,8 +423,7 @@ function finish(ok){
   state.i++;
   let wait=ok?900:2200;
   if(ok&&!$('early').checked){const rest=Math.max(0,+$('sec').value*1000-(performance.now()-state.t0));wait=Math.max(wait,rest);}
-  const noTTS=IOS&&state.mode==='voice'; // 아이폰: 소리 재생 뒤 음성 인식이 마이크 소리를 못 받는 문제
-  if(!ok&&$('speak').checked&&!noTTS){
+  if(!ok&&$('speak').checked){ // 틀리면 정답을 읽어 줌 (읽는 동안 들린 소리는 다음 문제 판정에서 잘라 냄)
     let done=false;const go=()=>{if(done)return;done=true;clearTimeout(state.timer);state.timer=setTimeout(next,700);};
     speak(words,go);state.timer=setTimeout(go,Math.max(4000,words.length*120+2000)); // 음성이 안 끝나도 넘어가는 안전장치
   }else state.timer=setTimeout(next,wait);
