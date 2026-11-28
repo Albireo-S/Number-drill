@@ -191,6 +191,7 @@ function suffix(n){const t=n%100;if(t>=11&&t<=13)return 'th';return ({1:'st',2:'
 const ORD_BACK={first:'one',second:'two',third:'three',fifth:'five',eighth:'eight',ninth:'nine',twelfth:'twelve'};
 function parseOrdinal(text){
   let t=text.toLowerCase().replace(/(\d),(?=\d{3})/g,'$1').replace(/[-–]/g,' ').replace(/[^a-z0-9\s]/g,' ').trim();
+  t=t.replace(/\b(\d+) (st|nd|rd|th)\b/g,'$1$2');
   let m=t.replace(/\s/g,'').match(/^(\d+)(st|nd|rd|th)$/);
   if(m)return Number(m[1]);
   const ws=t.split(/\s+/);let last=ws.pop();
@@ -244,12 +245,20 @@ function kindName(q){return q.year?'연도':q.ord?'서수':'기수';}
 /* ---------- 영어 → 숫자 ---------- */
 const WMAP={};ONES.forEach((w,i)=>WMAP[w]=i);TENS.forEach((w,i)=>{if(w)WMAP[w]=i*10});
 Object.assign(WMAP,{oh:0,o:0,a:1,an:1});
+// 음성 인식이 숫자 단어를 비슷한 발음의 다른 단어로 적는 경우 보정
+const HOMO={for:'four',fore:'four',to:'two',too:'two',won:'one',ate:'eight',tree:'three',free:'three',fourty:'forty',sex:'six',tin:'ten',nighty:'ninety',thousands:'thousand',hundreds:'hundred',millions:'million',billions:'billion',fife:'five',sven:'seven'};
+function normHomo(t){return t.split(/\s+/).map(w=>HOMO[w]||w).join(' ');}
 const BIG={thousand:1e3,million:1e6,billion:1e9,trillion:1e12};
 function parseSpoken(text){
   let t=text.toLowerCase().replace(/(\d),(?=\d{3})/g,'$1').replace(/[-–]/g,' ').replace(/[^a-z0-9\s.]/g,' ').trim();
   if(!t)return null;
-  // 숫자로 받아쓴 경우 (예: "3482", "3 thousand 482")
-  if(/^-?\d+(\.\d+)?$/.test(t.replace(/\s/g,'')) && !/[a-z]/.test(t))return Number(t.replace(/\s/g,''));
+  t=normHomo(t);
+  // 숫자로 받아쓴 경우: "3482" 하나면 그대로, "3 4 8 2"처럼 한 자리씩이면 이어 붙이기, "3000 482"는 아래에서 더하기
+  if(!/[a-z]/.test(t)){
+    const ds=t.split(/\s+/);
+    if(ds.length===1&&/^-?\d+(\.\d+)?$/.test(ds[0]))return Number(ds[0]);
+    if(ds.length>1&&ds.every(d=>/^\d$/.test(d)))return Number(ds.join(''));
+  }
   let neg=false,total=0,cur=0,seen=false;
   for(let w of t.split(/\s+/)){
     if(w==='and'||w==='')continue;
@@ -294,8 +303,9 @@ if(SR){
       shown=r[0].transcript;
       for(let k=0;k<r.length;k++){if(matches(r[k].transcript,state.q)){state.heard=r[k].transcript;return finish(true);}}
       if(r.isFinal)state.heard=r[0].transcript;
+      state.heardAll=Array.from(r).map(a=>a.transcript).join(' / ');
     }
-    $('heard').textContent=shown||'—';
+    $('heard').textContent=state.heardAll||shown||'—';
   };
 }
 
@@ -335,10 +345,10 @@ $('start').onclick=()=>{
 
 function next(){
   if(state.i>=state.list.length)return end();
-  state.q=state.list[state.i];state.heard='';state.active=true;
+  state.q=state.list[state.i];state.heard='';state.heardAll='';state.active=true;
   $('prog').textContent=`${state.i+1} / ${state.list.length} · ${kindName(state.q)}`;
   $('sc').textContent=`정답 ${state.log.filter(l=>l.ok).length}`;
-  const el=$('num');el.className='num';el.innerHTML=disp(state.q);
+  const el=$('num');el.className='num';el.style.opacity=1;el.innerHTML=disp(state.q);
   $('heard').textContent='—';$('answer').innerHTML='';
   $('skip').disabled=false;
   if(state.mode==='voice'&&rec){if(listening){try{rec.abort()}catch(e){}}else{try{rec.start()}catch(e){}}}
@@ -348,7 +358,9 @@ function next(){
   const bar=$('bar');
   const tick=()=>{const p=1-(performance.now()-state.t0)/ms;bar.style.transform=`scaleX(${Math.max(0,p)})`;if(p>0&&state.active)state.raf=requestAnimationFrame(tick);};
   cancelAnimationFrame(state.raf);tick();
-  clearTimeout(state.timer);state.timer=setTimeout(()=>{if(state.active)finish(false)},ms);
+  clearTimeout(state.timer);state.timer=setTimeout(()=>{if(!state.active)return;
+    if(state.mode==='voice'){$('num').style.opacity=.35;state.timer=setTimeout(()=>{if(state.active)finish(false)},1200);} // 늦게 오는 인식 결과 기다리기
+    else finish(false);},ms);
 }
 
 function finish(ok){
@@ -356,19 +368,21 @@ function finish(ok){
   state.active=false;clearTimeout(state.timer);cancelAnimationFrame(state.raf);
   if(rec&&listening){try{rec.abort()}catch(e){}}
   let words=wordsOf(state.q);
-  state.log.push({n:state.q.n,ord:state.q.ord,year:state.q.year,ok,heard:state.heard});
-  const el=$('num');el.classList.add(ok?'ok':'bad');
+  state.log.push({n:state.q.n,ord:state.q.ord,year:state.q.year,ok,heard:state.heardAll||state.heard});
+  const el=$('num');el.style.opacity=1;el.classList.add(ok?'ok':'bad');
   $('answer').innerHTML=(ok?'<span class="tag ok">정답!</span> ':'<span class="tag bad">시간 초과 / 오답</span> ')+'<span class="w">'+esc(words)+'</span>'+(state.q.year&&yearAlt(state.q.n)?' <span style="color:var(--mute);font-size:15px">(또는 '+esc(yearAlt(state.q.n))+')</span>':'');
   $('sc').textContent=`정답 ${state.log.filter(l=>l.ok).length}`;
   $('skip').disabled=true;
   state.i++;
   let wait=ok?900:2200;
-  if(!ok&&$('speak').checked){speak(words);wait=Math.max(2200,words.length*90+1200);}
   if(ok&&!$('early').checked){const rest=Math.max(0,+$('sec').value*1000-(performance.now()-state.t0));wait=Math.max(wait,rest);}
-  state.timer=setTimeout(next,wait);
+  if(!ok&&$('speak').checked){
+    let done=false;const go=()=>{if(done)return;done=true;clearTimeout(state.timer);state.timer=setTimeout(next,700);};
+    speak(words,go);state.timer=setTimeout(go,Math.max(4000,words.length*120+2000)); // 음성이 안 끝나도 넘어가는 안전장치
+  }else state.timer=setTimeout(next,wait);
 }
 
-function speak(t){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.95;speechSynthesis.speak(u);}catch(e){}}
+function speak(t,cb){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-US';u.rate=.95;if(cb){u.onend=cb;u.onerror=cb;}speechSynthesis.speak(u);}catch(e){cb&&cb();}}
 
 $('submit').onclick=()=>{if(!state.active)return;const v=$('typed').value;state.heard=v;
   // 타이핑은 영어 단어로 써야 정답 (숫자 그대로 쓰면 연습이 안 되므로)
