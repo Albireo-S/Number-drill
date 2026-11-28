@@ -102,7 +102,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-
     </div>
     <div class="chk">
       <label><input type="checkbox" id="comma" checked> 숫자에 쉼표 표시 (3,482)</label>
-      <label><input type="checkbox" id="speak" checked> 틀리면 정답을 영어 음성으로 들려주기</label>
+      <label><input type="checkbox" id="speak" checked> 틀리면 정답을 영어 음성으로 들려주기 <span style="color:var(--mute);font-size:13px">(아이폰 음성 모드에서는 꺼짐)</span></label>
       <label><input type="checkbox" id="early" checked> 맞히면 바로 다음 문제</label>
     </div>
     <div id="dictTip" class="warn hide"><b>받아쓰기 모드 사용법:</b> 시작한 뒤 입력칸을 한 번 누르면 키보드가 올라옵니다. 키보드를 <b>영어(English)</b>로 바꾸고 아래쪽 🎤 버튼을 누른 채로 말하세요. 받아쓴 내용이 맞으면 자동으로 정답 처리됩니다. 처음 한 번은 설정 → 일반 → 키보드 → <b>받아쓰기 활성화</b>가 켜져 있어야 합니다.</div>
@@ -301,7 +301,9 @@ function micStart(){
   micKill();
   const my=++gen;const r=new SR();rec=r;
   r.lang='en-US';r.continuous=!IOS;r.interimResults=true;r.maxAlternatives=5;
-  r.onstart=()=>{if(my!==gen)return;listening=true;fails=0;$('mic').classList.add('on');micStatus('듣는 중');$('tapmic').classList.add('hide');};
+  r.onstart=()=>{if(my!==gen)return;listening=true;fails=0;$('mic').classList.add('on');micStatus('듣는 중');$('tapmic').classList.add('hide');
+    clearTimeout(state.quiet);state.gotAny=false;
+    state.quiet=setTimeout(()=>{if(my===gen&&state.active&&!state.gotAny){$('tapmic').textContent='🎤 인식이 안 되면 눌러 주세요';$('tapmic').classList.remove('hide');}},2500);};
   r.onend=()=>{if(my!==gen)return;listening=false;$('mic').classList.remove('on');
     if(session&&state.active)setTimeout(()=>{if(my===gen&&session&&state.active)micStart();},120); else micStatus('대기');};
   r.onerror=e=>{if(my!==gen)return;micStatus('오류: '+e.error);
@@ -313,6 +315,7 @@ function micStart(){
       }else $('tapmic').classList.remove('hide');}};
   r.onresult=e=>{
     if(my!==gen||!state.active)return;
+    state.gotAny=true;$('tapmic').classList.add('hide');
     let shown='';
     for(let i=e.resultIndex;i<e.results.length;i++){
       const res=e.results[i];
@@ -347,7 +350,7 @@ function begin(list){
   $('heardBox').classList.toggle('hide',state.mode!=='voice');
   $('submit').classList.toggle('hide',state.mode==='dict');
   $('typed').placeholder=state.mode==='dict'?'여기를 누르고 키보드 🎤로 말하기':'영어 단어로 입력 (예: nineteen eighty-seven)';
-  try{speechSynthesis.speak(new SpeechSynthesisUtterance(''));}catch(e){} // 아이폰: 첫 음성은 버튼 클릭 안에서 켜야 함
+  if(!(IOS&&state.mode==='voice')){try{speechSynthesis.speak(new SpeechSynthesisUtterance(''));}catch(e){}} // 아이폰 음성 모드에서는 소리를 아예 쓰지 않음
   show('play');
   if(state.mode==='voice'&&SR)sessionOn();
   next();
@@ -402,7 +405,8 @@ function finish(ok){
   state.i++;
   let wait=ok?900:2200;
   if(ok&&!$('early').checked){const rest=Math.max(0,+$('sec').value*1000-(performance.now()-state.t0));wait=Math.max(wait,rest);}
-  if(!ok&&$('speak').checked){
+  const noTTS=IOS&&state.mode==='voice'; // 아이폰: 소리 재생 뒤 음성 인식이 마이크 소리를 못 받는 문제
+  if(!ok&&$('speak').checked&&!noTTS){
     let done=false;const go=()=>{if(done)return;done=true;clearTimeout(state.timer);state.timer=setTimeout(next,700);};
     speak(words,go);state.timer=setTimeout(go,Math.max(4000,words.length*120+2000)); // 음성이 안 끝나도 넘어가는 안전장치
   }else state.timer=setTimeout(next,wait);
