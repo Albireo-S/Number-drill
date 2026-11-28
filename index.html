@@ -153,7 +153,7 @@ td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-
     <div class="score" id="final"></div>
     <p id="finalSub" style="color:var(--mute);margin:6px 0 0"></p>
     <table class="stack"><thead><tr><th>숫자</th><th>결과</th><th>들은 말</th><th>정답 읽기</th></tr></thead><tbody id="log"></tbody></table>
-    <div class="row"><button class="btn" id="again">같은 설정으로 다시</button><button class="btn ghost" id="retryWrong">틀린 것만 다시</button><button class="btn ghost" id="back">설정 바꾸기</button></div>
+    <div class="row"><button class="btn" id="again">같은 설정으로 다시</button><button class="btn ghost" id="retryWrong">틀린 것만 다시</button><button class="btn ghost" id="sayWrong">🔊 틀린 숫자 모두 듣기</button><button class="btn ghost" id="back">설정 바꾸기</button></div>
   </section>
 </div>
 
@@ -423,7 +423,9 @@ function finish(ok){
   state.i++;
   let wait=ok?900:2200;
   if(ok&&!$('early').checked){const rest=Math.max(0,+$('sec').value*1000-(performance.now()-state.t0));wait=Math.max(wait,rest);}
-  if(!ok&&$('speak').checked){ // 틀리면 정답을 읽어 줌 (읽는 동안 들린 소리는 다음 문제 판정에서 잘라 냄)
+  // 아이폰 음성 모드: 연습 중에 소리를 내면 그 뒤로 음성 인식이 멈춤 → 연습 중에는 읽지 않고, 결과 화면에서 모아서 읽어 줌
+  const noTTS=IOS&&state.mode==='voice';
+  if(!ok&&$('speak').checked&&!noTTS){
     let done=false;const go=()=>{if(done)return;done=true;clearTimeout(state.timer);state.timer=setTimeout(next,700);};
     speak(words,go);state.timer=setTimeout(go,Math.max(4000,words.length*120+2000)); // 음성이 안 끝나도 넘어가는 안전장치
   }else state.timer=setTimeout(next,wait);
@@ -460,10 +462,14 @@ function end(){
   $('final').textContent=`${ok} / ${n}`;
   $('finalSub').textContent=n?`정답률 ${Math.round(ok/n*100)}% · 틀린 숫자는 정답 읽기를 눌러 들어 보세요.`:'';
   $('log').innerHTML=state.log.map((l,i)=>`<tr><td class="n" data-l="숫자">${l.year?l.n:esc(fmt(l.n))}${l.ord?suffix(l.n):''}</td><td data-l="결과"><span class="tag ${l.ok?'ok':'bad'}">${l.ok?'정답':'오답'}</span> <span style="color:var(--mute);font-size:13px">${kindName(l)}</span></td><td data-l="들은 말">${esc(l.heard||'—')}</td><td data-l="정답 읽기">${esc(wordsOf(l))} <button class="say" data-i="${i}">▶ 듣기</button></td></tr>`).join('');
-  $('retryWrong').disabled=!state.log.some(l=>!l.ok);
+  $('retryWrong').disabled=$('sayWrong').disabled=!state.log.some(l=>!l.ok);
   show('result');
 }
 $('log').addEventListener('click',e=>{const b=e.target.closest('.say');if(b)speak(wordsOf(state.log[+b.dataset.i]));});
+$('sayWrong').onclick=()=>{const w=state.log.filter(l=>!l.ok);let i=0;
+  const go=()=>{if(i>=w.length||$('result').classList.contains('hide'))return;const l=w[i++];
+    speak(wordsOf(l),()=>setTimeout(go,700));};
+  go();};
 $('again').onclick=()=>$('start').click();
 $('retryWrong').onclick=()=>begin(state.log.filter(l=>!l.ok).map(l=>({n:l.n,ord:l.ord,year:l.year})).sort(()=>Math.random()-.5));
 $('back').onclick=()=>show('setup');
